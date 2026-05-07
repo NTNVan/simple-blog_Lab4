@@ -1,65 +1,122 @@
-import Image from "next/image";
+import Link from "next/link";
 
-export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+import { createClient } from "@/lib/supabase/server";
+import type { Profile } from "@/types/database";
+
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!url || !anonKey) {
+    return (
+      <main className="max-w-4xl mx-auto px-4 py-8">
+        <h1 className="text-3xl font-bold mb-4">Simple Blog</h1>
+        <p className="text-gray-600">
+          Chưa cấu hình Supabase. Hãy cập nhật file <code>.env.local</code> với
+          <code>NEXT_PUBLIC_SUPABASE_URL</code> và
+          <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>, sau đó restart
+          <code>npm run dev</code>.
+        </p>
       </main>
-    </div>
+    );
+  }
+
+  const supabase = await createClient();
+
+  const { data: posts, error } = await supabase
+    .from("posts")
+    .select("*")
+    .eq("status", "published")
+    .order("published_at", { ascending: false });
+
+  if (error) {
+    console.error("Error fetching posts:", error);
+  }
+
+  const authorIds = posts
+    ? Array.from(
+        new Set(
+          posts
+            .map((p) => p.author_id as string | null | undefined)
+            .filter((id): id is string => !!id),
+        ),
+      )
+    : [];
+
+  const profileById: Record<
+    string,
+    Pick<Profile, "display_name" | "avatar_url">
+  > = {};
+
+  if (authorIds.length > 0) {
+    const { data: profiles, error: profilesError } = await supabase
+      .from("profiles")
+      .select("id, display_name, avatar_url")
+      .in("id", authorIds);
+
+    if (profilesError) {
+      console.error("Error fetching profiles:", profilesError);
+    }
+
+    (profiles ?? []).forEach((p) => {
+      profileById[p.id] = {
+        display_name: p.display_name,
+        avatar_url: p.avatar_url,
+      };
+    });
+  }
+
+  return (
+    <main className="max-w-4xl mx-auto px-4 py-8">
+      <h1 className="text-3xl font-bold mb-8">Bài viết mới nhất</h1>
+
+      {posts && posts.length > 0 ? (
+        <div className="space-y-6">
+          {posts.map((post) => {
+            const profile = profileById[post.author_id as string];
+
+            return (
+              <article
+                key={post.id}
+                className="bg-white p-6 rounded-lg shadow border border-gray-200"
+              >
+                <Link href={`/posts/${post.slug}`}>
+                  <h2 className="text-2xl font-semibold hover:text-blue-600 transition-colors">
+                    {post.title}
+                  </h2>
+                </Link>
+
+                {post.excerpt && (
+                  <p className="text-gray-600 mt-2">{post.excerpt}</p>
+                )}
+
+                <div className="flex items-center gap-4 mt-4 text-sm text-gray-500">
+                  <span>Bởi {profile?.display_name || "Ẩn danh"}</span>
+                  <span>•</span>
+                  <span>
+                    {post.published_at
+                      ? new Date(post.published_at).toLocaleDateString("vi-VN")
+                      : "Chưa xuất bản"}
+                  </span>
+                </div>
+
+                <Link
+                  href={`/posts/${post.slug}`}
+                  className="inline-block mt-4 text-blue-600 hover:text-blue-500"
+                >
+                  Đọc tiếp →
+                </Link>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="text-center py-12 bg-gray-50 rounded-lg">
+          <p className="text-gray-500">Chưa có bài viết nào.</p>
+        </div>
+      )}
+    </main>
   );
 }
